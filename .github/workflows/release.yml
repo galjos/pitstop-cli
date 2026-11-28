@@ -31,7 +31,7 @@ jobs:
     name: Build distributions
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.version) || github.ref }}
 
@@ -76,7 +76,7 @@ jobs:
       # invisible to the releases list and to /releases/tags/<tag>, so the tag
       # looks released while users see the previous version. v1.3.0 shipped that
       # way on 2026-09-22. Checking out the tag keeps the release attached to it.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: refs/tags/${{ env.RELEASE_TAG }}
           fetch-depth: 0

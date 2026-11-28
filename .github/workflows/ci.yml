@@ -25,14 +25,22 @@ jobs:
     strategy:
       matrix:
         mcp-requirement: ["mcp==1.12.0", "mcp>=2"]
+        include:
+          # mcp 1.12 imports pydantic's private eval_type_backport, which pydantic
+          # 2.12 removed, so `import mcp` fails outright on a current pydantic.
+          # Pin the newest pydantic the minimum SDK can import: this job exists to
+          # test our floor, not to rediscover mcp 1.12's own incompatibility.
+          - mcp-requirement: "mcp==1.12.0"
+            pydantic-constraint: "pydantic<2.12"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install ".[mcp]" "$MCP_REQUIREMENT"
+      - run: pip install ".[mcp]" "$MCP_REQUIREMENT" $PYDANTIC_CONSTRAINT
         env:
           MCP_REQUIREMENT: ${{ matrix.mcp-requirement }}
+          PYDANTIC_CONSTRAINT: ${{ matrix.pydantic-constraint }}
       - run: python scripts/smoke-installed.py
 
   build:

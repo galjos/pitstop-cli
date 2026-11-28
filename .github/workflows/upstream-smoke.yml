@@ -1,10 +1,13 @@
 name: Upstream smoke
 
 # Weekly canary over the live upstreams. A red run must mean "pitstop is broken",
-# so nothing the maintainer cannot act on may turn it red. MIMIT failures are
-# therefore hard failures; Overpass is a free community endpoint where transient
-# 5xx is normal operation, so it is retried and then downgraded to a warning —
-# but pitstop's *handling* of that failure is still asserted on every run.
+# so nothing the maintainer cannot act on may turn it red. MIMIT *data* failures
+# are therefore hard failures; MIMIT being unreachable from the runner at all is
+# not a pitstop defect, so it is probed up front, reported as a warning with the
+# data assertions skipped, and pitstop's honest failure envelope is asserted
+# instead. Overpass is a free community endpoint where transient 5xx is normal
+# operation, so it is retried and then downgraded to a warning — but pitstop's
+# *handling* of that failure is still asserted on every run.
 
 on:
   schedule:
@@ -30,7 +33,49 @@ jobs:
 
       - run: pip install -e ".[mcp]"
 
+      - name: Probe MIMIT reachability
+        run: |
+          # Two 20 s attempts instead of pitstop's bounded-retry ladder: a blocked
+          # or blackholed route must not eat the job budget (seven consecutive
+          # runs spent 7 minutes here from 2026-10-12 on). The probe decides
+          # whether the data assertions run; if the probe succeeds and pitstop
+          # still cannot fetch, that is a pitstop failure and the job goes red.
+          if curl -fsS --max-time 20 --retry 1 --retry-delay 5 \
+               -o /dev/null \
+               https://www.mimit.gov.it/images/exportCSV/prezzo_alle_8.csv; then
+            echo "MIMIT_REACHABLE=true" >> "$GITHUB_ENV"
+            echo "MIMIT answered the probe from this runner."
+          else
+            echo "MIMIT_REACHABLE=false" >> "$GITHUB_ENV"
+            echo "::warning title=MIMIT unreachable from this runner::curl could not download the MIMIT price CSV (2 attempts, 20 s each). The MIMIT data assertions are skipped and pitstop's failure envelope is asserted instead; this is runner egress or an upstream outage, not a pitstop defect."
+            {
+              echo "### MIMIT unreachable from this runner"
+              echo
+              echo "The canary could not download \`prezzo_alle_8.csv\` (2 attempts, 20 s each)."
+              echo "MIMIT fuel-price, freshness, schema and statistics assertions were **skipped**, so this run does not certify MIMIT behaviour."
+              echo "pitstop's failure envelope was still asserted. Re-run later or from another network to restore coverage."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Check MIMIT outage handling
+        if: env.MIMIT_REACHABLE != 'true'
+        run: |
+          # Degraded upstream, but pitstop must still fail honestly: a non-zero
+          # exit and a transport error on stderr, never a fabricated empty answer.
+          set +e
+          pitstop stations --comune ROMA --fuel Gasolio --limit 1 --timeout 10 \
+            --json > degraded.json 2> degraded.err
+          rc=$?
+          set -e
+          test "$rc" -ne 0 || { echo "pitstop exited 0 with MIMIT unreachable"; cat degraded.json; exit 1; }
+          grep -q "could not fetch source data" degraded.err \
+            || { echo "unexpected stderr from pitstop:"; cat degraded.err; exit 1; }
+          test ! -s degraded.json \
+            || { echo "pitstop wrote a payload it could not source:"; cat degraded.json; exit 1; }
+          echo "pitstop failed honestly while MIMIT was unreachable (exit $rc)"
+
       - name: Check fuel prices
+        if: env.MIMIT_REACHABLE == 'true'
         run: |
           pitstop stations --comune ROMA --fuel Gasolio --cheapest --min-price 1.2 --fresh-within-days 120 --drop-outliers --limit 3 --json > fuel.json
           python - <<'PY'
@@ -47,6 +92,7 @@ jobs:
           PY
 
       - name: Check MIMIT feed freshness
+        if: env.MIMIT_REACHABLE == 'true'
         run: |
           pitstop stations --comune ROMA --fuel Gasolio --limit 1 --json > freshness.json
           python - <<'PY'
@@ -91,6 +137,7 @@ jobs:
           PY
 
       - name: Check MIMIT dataset schema
+        if: env.MIMIT_REACHABLE == 'true'
         run: |
           pitstop stations --limit 0 --json > all.json
           python - <<'PY'
@@ -190,6 +237,7 @@ jobs:
           PY
 
       - name: Check price statistics
+        if: env.MIMIT_REACHABLE == 'true'
         run: |
           pitstop stats --fuel Gasolio --json > stats.json
           python - <<'PY'
@@ -280,6 +328,7 @@ jobs:
           exit "$rc"
 
       - name: Run live agent smoke evals
+        if: env.MIMIT_REACHABLE == 'true'
         run: scripts/run-agent-evals.sh
         env:
           PITSTOP_EVAL_BIN: pitstop

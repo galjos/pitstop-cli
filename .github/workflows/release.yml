@@ -63,6 +63,16 @@ jobs:
     runs-on: ubuntu-latest
     needs: build
     steps:
+      # gh resolves the release tag from the local repository. Without a checkout
+      # it cannot, and `gh release create` then publishes an *untagged draft*:
+      # invisible to the releases list and to /releases/tags/<tag>, so the tag
+      # looks released while users see the previous version. v1.3.0 shipped that
+      # way on 2026-09-22. Checking out the tag keeps the release attached to it.
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          fetch-depth: 0
+
       - uses: actions/download-artifact@v4
         with:
           name: pitstop-cli-dist
@@ -77,10 +87,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # --draft=false also rescues a release left as a draft by an earlier
+            # run, which is otherwise invisible to users forever.
             gh release edit "$VERSION" \
               --repo "$GITHUB_REPOSITORY" \
               --title "$VERSION" \
-              --notes "Automated pitstop-cli release for $VERSION."
+              --notes "Automated pitstop-cli release for $VERSION." \
+              --draft=false
             gh release upload "$VERSION" dist/* \
               --repo "$GITHUB_REPOSITORY" \
               --clobber
@@ -91,6 +104,28 @@ jobs:
               --notes "Automated pitstop-cli release for $VERSION." \
               --verify-tag
           fi
+
+      - name: Verify the release is published on its tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" \
+            --json tagName,isDraft,url,assets > release.json
+          python3 - <<'PY'
+          import json
+          import os
+
+          with open("release.json", encoding="utf-8") as fh:
+              release = json.load(fh)
+
+          # A draft or an "untagged-" attachment means the tag was never resolved:
+          # the release exists, but no user and no tag URL can reach it.
+          assert release["tagName"] == os.environ["VERSION"], release
+          assert not release["isDraft"], f"release is still a draft: {release['url']}"
+          assert "untagged-" not in release["url"], f"release is not attached to a tag: {release['url']}"
+          assert len(release["assets"]) >= 2, release["assets"]
+          print(f"published {release['tagName']} with {len(release['assets'])} asset(s): {release['url']}")
+          PY
 
   publish-pypi:
     name: Publish PyPI package

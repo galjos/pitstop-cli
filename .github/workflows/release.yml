@@ -11,6 +11,14 @@ on:
         required: true
         type: string
 
+# One release per tag at a time. Pushing a tag twice used to start two runs; the
+# second could not resolve the tag and published an invisible untagged draft
+# (v1.3.0, 2026-09-22). Serialise instead of cancelling, so a publish in flight
+# is never cut in half.
+concurrency:
+  group: release-${{ github.event.inputs.version || github.ref_name }}
+  cancel-in-progress: false
+
 permissions:
   contents: write
   id-token: write

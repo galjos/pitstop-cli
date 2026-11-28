@@ -1,0 +1,31 @@
+version: 2
+
+# The MCP SDK and pydantic move fast enough to break an install between two
+# scheduled canary runs: pydantic 2.12 dropped a private symbol mcp 1.12 imports.
+# Weekly PRs surface that as a reviewable change instead of a red run two months
+# later. They also keep the repository active, which is what stops GitHub from
+# disabling the scheduled workflows in this private repo after 60 idle days.
+updates:
+  - package-ecosystem: pip
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps"
+    groups:
+      # One PR per ecosystem for the routine churn; majors stay separate so they
+      # get read on their own.
+      minor-and-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "ci"

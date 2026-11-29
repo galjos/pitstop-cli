@@ -499,6 +499,41 @@ def test_fuel_stats_shape(registry_path, prices_path):
     nat = benz["national"]
     assert nat["count"] == 2  # one RM + one MI
 
+    filtered = core.fuel_stats(ds, fuel="Gasolio", exact_fuel=True, provincia="RM")
+    assert list(filtered) == ["Gasolio"]
+    assert set(filtered["Gasolio"]["provinces"]) == {"RM"}
+    assert filtered["Gasolio"]["national"]["count"] == 1
+
+    prov_subset = core.fuel_stats(ds, fuel="Benzina", exact_fuel=True, provincia="RM")
+    assert set(prov_subset["Benzina"]["provinces"]) == {"RM"}
+    # National baseline stays Italy-wide even when provinces are filtered.
+    assert prov_subset["Benzina"]["national"]["count"] == 2
+
+
+def test_doctor_reports_fallback_mirror_ok(tmp_path, monkeypatch, capsys):
+    import io, json, urllib.error, urllib.request
+    from pitstop import cli, overpass
+
+    class _Resp:
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    def fake_urlopen(req, timeout=15):
+        if "overpass-api.de" in req.full_url:
+            raise urllib.error.HTTPError(req.full_url, 502, "Bad Gateway", {}, io.BytesIO())
+        return _Resp()
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    monkeypatch.delenv("PITSTOP_OVERPASS_URL", raising=False)
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    assert cli.main(["doctor", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is True
+    ov = next(c for c in payload["checks"] if c["name"] == "overpass")
+    assert ov["ok"] is True and "fallback mirror" in ov["detail"]
+    assert overpass.OVERPASS_FALLBACK_URL.split("/api/")[0] in ov["url"]
+
 
 def test_geojson_envelope_shape(registry_path, prices_path):
     stations, _ = core._parse_registry(registry_path)

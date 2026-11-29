@@ -60,6 +60,7 @@ International city names (`Rome`, `Milan`, `Bozen`, `Mailand`, `Venise`, etc.) r
 ### Flags & Caching
 
 - **`stations`:** `--comune`, `--provincia`, `--brand`, `--near "lat,lon"`, `--radius` (`--radius-km`), `--fuel` (comma-separated substring; add `--exact-fuel` for exact match), `--self`/`--served`, `--cheapest` (needs `--fuel`; ties broken by distance), `--min-price`, `--fresh-within-days` (`--max-age-days`), `--max-deviation-pct`, `--drop-outliers`, `--no-comune-validate`, `--limit` (`0` = all), `--json`/`--geojson`.
+- **`stats`:** `--fuel` (comma-separated), `--exact-fuel`, `--provincia` (comma-separated 2-letter codes; national baseline stays Italy-wide), `--json`.
 - **`chargers`:** `--near`, `--comune`, `--provincia`, `--comune-id`, `--radius` (`--radius-km`), `--operator`, `--socket`, `--min-power` (`--min-power-kw`; checked against the matching socket when `--socket` is set), `--fast` (≥50 kW), `--ultra-fast` (≥150 kW), `--free` (`--free-only`), `--public` (`--public-only`), `--limit`, `--json`/`--geojson`.
 - **Caching:** Stored under `$XDG_CACHE_HOME/pitstop` (default `~/.cache/pitstop`). Default TTLs: 24h (MIMIT), 7d (Overpass), 30d (municipality reference). Override with `--refresh`, `--max-age` (`0` = any age), and `--timeout`. Overpass falls back to a mirror on failure and respects `PITSTOP_OVERPASS_URL`.
 

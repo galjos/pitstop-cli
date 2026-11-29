@@ -228,6 +228,9 @@ def resolve_municipality(comune: str = "", provincia: str = "", comune_id: str =
     center_ids = {m.get("ref") for r in relations for m in r.get("members", [])
                   if m.get("role") == "admin_centre" and m.get("type") == "node"}
     centers = [e for e in elements if e.get("type") == "node" and e.get("id") in center_ids]
+    if error and not elements:
+        raise OSError(f"Overpass unavailable while resolving center for {place.name} ({place.province}): "
+                      f"{error}; retry or use --near with known coordinates")
     if len(relations) != 1 or len(centers) != 1:
         raise OSError(f"no unique mapped center for {place.name} ({place.province}); "
                       f"use --near with known coordinates" + (f": {error}" if error else ""))

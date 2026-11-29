@@ -98,7 +98,10 @@ def _build_parser() -> argparse.ArgumentParser:
 
     stats = sub.add_parser("stats", help="show macro price statistics by province")
     _add_load_args(stats)
-    stats.add_argument("--fuel", default="", help="filter stats to these fuels (comma-separated)")
+    stats.add_argument("--fuel", default="", help="filter stats to these fuels (comma-separated, substring unless --exact-fuel)")
+    stats.add_argument("--exact-fuel", dest="exact_fuel", action="store_true",
+                       help="match --fuel names exactly (case-insensitive) instead of substring")
+    stats.add_argument("--provincia", default="", help="limit provincial rows to 2-letter codes (comma-separated, e.g. TN,BZ); national baseline stays Italy-wide")
     stats.set_defaults(func=_cmd_stats)
 
     chargers = sub.add_parser("chargers", help="find EV charging stations (OSM)")
@@ -246,13 +249,16 @@ def _cmd_stations(args) -> int:
 
 def _cmd_stats(args) -> int:
     ds = _load(args)
-    stats = core.fuel_stats(ds, fuel=args.fuel)
+    stats = core.fuel_stats(
+        ds, fuel=args.fuel, exact_fuel=args.exact_fuel, provincia=args.provincia,
+    )
 
     if args.as_json:
         _dump({
             "source": core.SOURCE_NAME,
             "price_extraction_date": ds.price_date,
             "generated_at": core.now_iso(),
+            "freshness": ds.freshness,
             "stats": stats,
         })
         return 0
@@ -281,23 +287,36 @@ def _cmd_doctor(args) -> int:
     })
 
     if args.network:
-        overpass_ep = overpass._endpoints()[0]
-        overpass_status = (
-            overpass_ep[:-len("/api/interpreter")] + "/api/status"
-            if overpass_ep.endswith("/api/interpreter") else overpass_ep
-        )
-        probes = [
-            ("mimit_prices", core.PREZZO_URL, "HEAD"),
-            ("overpass", overpass_status, "GET"),
-        ]
-        for name, url, method in probes:
-            req = urllib.request.Request(url, headers={"User-Agent": core.USER_AGENT}, method=method)
+        req = urllib.request.Request(core.PREZZO_URL, headers={"User-Agent": core.USER_AGENT}, method="HEAD")
+        try:
+            with urllib.request.urlopen(req, timeout=args.timeout) as resp:
+                status = getattr(resp, "status", 200)
+            checks.append({"name": "mimit_prices", "ok": True, "detail": f"HTTP {status}", "url": core.PREZZO_URL})
+        except (urllib.error.URLError, OSError) as e:
+            checks.append({"name": "mimit_prices", "ok": False, "detail": str(e), "url": core.PREZZO_URL})
+
+        overpass_errors = []
+        overpass_ok = None
+        for idx, ep in enumerate(overpass._endpoints()):
+            status_url = (
+                ep[:-len("/api/interpreter")] + "/api/status"
+                if ep.endswith("/api/interpreter") else ep
+            )
+            req = urllib.request.Request(status_url, headers={"User-Agent": core.USER_AGENT}, method="GET")
             try:
                 with urllib.request.urlopen(req, timeout=args.timeout) as resp:
                     status = getattr(resp, "status", 200)
-                checks.append({"name": name, "ok": True, "detail": f"HTTP {status}", "url": url})
+                detail = f"HTTP {status}"
+                if idx > 0:
+                    detail += f" via fallback mirror (primary failed: {overpass_errors[0]})"
+                overpass_ok = {"name": "overpass", "ok": True, "detail": detail, "url": status_url}
+                break
             except (urllib.error.URLError, OSError) as e:
-                checks.append({"name": name, "ok": False, "detail": str(e), "url": url})
+                overpass_errors.append(f"{ep}: {e}")
+        if overpass_ok is not None:
+            checks.append(overpass_ok)
+        else:
+            checks.append({"name": "overpass", "ok": False, "detail": "; ".join(overpass_errors)})
 
     ok = all(c["ok"] for c in checks)
     payload = {

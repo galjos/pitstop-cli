@@ -4,6 +4,23 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project aims
 to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.1] - 2026-11-29
+
+Follow-up from the 2026-11-29 blind agent eval round (`evals/agent/results/2026-11-29.md`, 11/11 pass).
+
+### Added
+
+- `--exact-fuel` and `--provincia` (comma-separated, keeping the Italy-wide national
+  baseline) plus `freshness` metadata on `pitstop stats` and MCP `get_stats`.
+- Recorded scored blind agent eval report in `evals/agent/results/2026-11-29.md`.
+
+### Fixed
+
+- `pitstop doctor` now probes the Overpass fallback mirror when primary
+  `overpass-api.de` fails instead of exiting 1 while fallback queries succeed.
+- Municipality center lookup now reports Overpass transport failures distinctly
+  from unmapped OSM administrative centers.
+
 ## [1.4.0] - 2026-11-29
 
 ### Added

@@ -70,18 +70,18 @@ def list_fuels() -> dict[str, Any]:
 
 
 @mcp.tool(annotations=_READ_ONLY, structured_output=True)
-def get_stats(fuel: str = "") -> dict[str, Any]:
-    """Get macro-level price statistics (median, min, max) per Italian province
-    and a national aggregate. Use this to give advice on whether a region is
-    generally cheaper or more expensive than others. `fuel` supports
-    comma-separated values."""
+def get_stats(fuel: str = "", exact_fuel: bool = False, provincia: str = "") -> dict[str, Any]:
+    """Get macro price statistics (median, min, max) per Italian province and
+    nationally. `fuel` and `provincia` accept comma-separated values (e.g.
+    provincia='TN,BZ'); set exact_fuel=True to exclude blends."""
     ds = core.load()
-    stats = core.fuel_stats(ds, fuel=fuel)
+    stats = core.fuel_stats(ds, fuel=fuel, exact_fuel=exact_fuel, provincia=provincia)
     return {
         "source": core.SOURCE_NAME,
         "price_extraction_date": ds.price_date,
         "generated_at": core.now_iso(),
-        "stats": stats
+        "freshness": ds.freshness,
+        "stats": stats,
     }
 
 

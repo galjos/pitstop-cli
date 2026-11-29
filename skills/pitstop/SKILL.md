@@ -46,7 +46,7 @@ pitstop doctor --json
 pitstop fuels --json
 pitstop stations --comune Milan --fuel Gasolio --exact-fuel --cheapest --min-price 1.2 --fresh-within-days 30 --drop-outliers --limit 5 --json
 pitstop stations --near 46.498,11.354 --radius 5 --fuel "Benzina,Gasolio" --self --json
-pitstop stats --fuel Gasolio --json
+pitstop stats --fuel Gasolio --exact-fuel --provincia TN,BZ --json
 pitstop places Livo --json
 pitstop chargers --comune Bozen --radius 5 --socket ccs --fast --public --json
 pitstop chargers --comune-id 021008 --radius 5 --ultra-fast --json

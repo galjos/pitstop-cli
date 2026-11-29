@@ -62,7 +62,13 @@ def test_center_is_selected_by_municipality_identity(reference, monkeypatch, nam
 
 def test_unavailable_center_does_not_use_the_wrong_reference(reference, monkeypatch):
     monkeypatch.setattr("pitstop.overpass.fetch_elements", lambda *a, **k: ([], "HTTP 503"))
-    with pytest.raises(OSError, match="no unique mapped center.*503"):
+    with pytest.raises(OSError, match="Overpass unavailable.*503"):
+        geocoding.resolve_municipality("Bozen")
+
+
+def test_unmapped_center_without_overpass_error_is_distinct(reference, monkeypatch):
+    monkeypatch.setattr("pitstop.overpass.fetch_elements", lambda *a, **k: ([], None))
+    with pytest.raises(OSError, match="no unique mapped center"):
         geocoding.resolve_municipality("Bozen")
 
 

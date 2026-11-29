@@ -529,9 +529,16 @@ def geojson_envelope(ds: Dataset, stations: list[Station], query: dict) -> dict:
     }
 
 
-def fuel_stats(ds: Dataset, fuel: str = "") -> dict:
-    """Return median, min, max prices per province for each fuel."""
+def fuel_stats(
+    ds: Dataset,
+    fuel: str = "",
+    *,
+    exact_fuel: bool = False,
+    provincia: str = "",
+) -> dict:
+    """Return median, min, max prices per province (optionally filtered) and nationally."""
     fuels = [f.strip().lower() for f in fuel.split(",") if f.strip()]
+    provs = {p.strip().upper() for p in provincia.split(",") if p.strip()}
 
     # Fuel -> provincia -> prices
     prov_bucket: dict[str, dict[str, list[float]]] = {}
@@ -541,7 +548,7 @@ def fuel_stats(ds: Dataset, fuel: str = "") -> dict:
             continue
         for p in st.prices:
             f_key = p.fuel.strip().lower()
-            if fuels and not any(f in f_key for f in fuels):
+            if fuels and not any((f_key == f if exact_fuel else f in f_key) for f in fuels):
                 continue
             prov_bucket.setdefault(p.fuel, {}).setdefault(prov, []).append(p.price)
 
@@ -551,6 +558,8 @@ def fuel_stats(ds: Dataset, fuel: str = "") -> dict:
         all_prices = []
         for prov, prices in prov_data.items():
             all_prices.extend(prices)
+            if provs and prov not in provs:
+                continue
             f_stats["provinces"][prov] = {
                 "median": round(statistics.median(prices), 3),
                 "min": min(prices),
@@ -564,7 +573,7 @@ def fuel_stats(ds: Dataset, fuel: str = "") -> dict:
             "count": len(all_prices),
         }
         out[f_name] = f_stats
-        
+
     return out
 
 

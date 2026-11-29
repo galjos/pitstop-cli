@@ -92,6 +92,51 @@ def test_find_chargers_filters_min_power(monkeypatch):
     assert [s.osm_id for s in fast] == [11]
 
 
+def test_find_chargers_socket_and_min_power_checks_matching_socket(monkeypatch):
+    """--socket + --min-power must require the matching socket to meet min_power_kw."""
+    elements = [
+        _node(12, 46.50, 11.35, {"amenity": "charging_station",
+                                 "socket:type2_combo": "1", "socket:type2_combo:output": "150 kW",
+                                 "socket:chademo": "1", "socket:chademo:output": "22 kW"}),
+        _node(13, 46.50, 11.35, {"amenity": "charging_station",
+                                 "socket:chademo": "1", "socket:chademo:output": "50 kW"}),
+    ]
+    monkeypatch.setattr(chargers.overpass, "fetch_elements", lambda *a, **k: (elements, None))
+    out, error = chargers.find_chargers(near=(46.50, 11.35), radius_km=5,
+                                        socket="chademo", min_power_kw=50)
+    assert error is None
+    assert [s.osm_id for s in out] == [13]
+
+
+def test_parse_element_skips_zero_or_no_sockets_and_reads_output_only_tags():
+    el = _node(14, 46.50, 11.35, {
+        "amenity": "charging_station",
+        "socket:chademo": "0",
+        "socket:schuko": "no",
+        "socket:type2_combo:output": "150 kW",
+    })
+    st = chargers.parse_element(el)
+    assert [(s.osm_key, s.count, s.max_power_kw) for s in st.sockets] == [("type2_combo", 1, 150.0)]
+    assert st.max_power_kw == 150.0
+
+
+def test_overpass_falls_back_to_mirror_on_primary_error(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    seen = []
+
+    def handler(req, timeout=60):
+        seen.append(req.full_url)
+        if req.full_url == overpass.OVERPASS_URL:
+            return _FakeResponse(_TIMEOUT_BODY)
+        return _FakeResponse(_good_body(osm_id=42))
+
+    monkeypatch.setattr(overpass.urllib.request, "urlopen", handler)
+    elements, error = overpass.fetch_elements(_QUERY)
+    assert error is None
+    assert [e["id"] for e in elements] == [42]
+    assert seen == [overpass.OVERPASS_URL, overpass.OVERPASS_FALLBACK_URL]
+
+
 def test_cpo_tariffs_lookup_matches_substrings_and_prefers_longest():
     from pitstop import cpo_tariffs
     assert cpo_tariffs.lookup("Alperia") and "alperia" in cpo_tariffs.lookup("Alperia").lower()

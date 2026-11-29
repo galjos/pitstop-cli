@@ -23,43 +23,26 @@ mcp = _Server("pitstop")
 _READ_ONLY = ToolAnnotations(**_ANNOTATIONS_KW)
 
 _CAVEATS = (
-    " Data is daily (not real-time): prices are as of ~08:00 the day before "
-    "price_extraction_date. Italy only. `fuel` supports comma-separated values "
-    "(e.g. 'Benzina,Gasolio') and is a substring match. `comune` supports "
-    "international names (Rome, Mailand, Venise). Some operators report placeholder "
-    "prices (e.g. 1.000); set min_price (e.g. 1.2) to skip them when ranking. Every "
-    "price carries a `median_basis`: a `screened` price also carries regional_median "
-    "and deviation_pct, plus `outlier: true` when it is >15% below the fuel's median "
-    "in that provincia OR below the Tukey lower fence Q1-1.5*IQR. The `outlier` key "
-    "is present only when it is true, so read it as optional; `median_basis` is what "
-    "tells you whether the check ran at all. Use the flag to caveat, or set "
-    "max_deviation_pct to silently drop suspect prices. An `unscreened` price sits in "
-    "a (fuel, provincia) bucket with too few samples for a median, so no outlier "
-    "check ran on it — do not present it as verified. The envelope's `quality` block "
-    "counts screened vs unscreened prices for the current answer."
-    " `coverage` separates fetched stations, matches before the limit, and returned "
-    "stations. `freshness` reports local download times, not price-update times."
+    " Daily data (~08:00 the day before price_extraction_date), Italy only. "
+    "`fuel` accepts comma-separated names (substring unless exact_fuel=True). "
+    "`comune` accepts EN/DE/FR city names. "
+    "`median_basis` is `screened` (carries regional_median, deviation_pct, and optional "
+    "`outlier: true` when >15% below median or below Tukey lower fence Q1-1.5*IQR) or "
+    "`unscreened` (too few samples, so no outlier check ran). "
+    "Check `quality`, `coverage`, and `freshness`."
 )
 
 _FIND_STATIONS_DESC = (
-    "Find Italian fuel stations and their prices from MIMIT open data. Filter by "
-    "comune (municipality; supports international names like Rome/Milan/Bozen), "
-    "provincia (2-letter, e.g. BZ), brand, fuel (substring, case-insensitive; "
-    'supports comma-separated lists), near ("lat,lon") within radius_km, and '
-    "service mode (self_only/served_only). Set cheapest=True to sort by ascending "
-    "price, and min_price to drop placeholder values. Returns a JSON envelope with "
-    "provenance, navigation URLs, and a stations list." + _CAVEATS
+    "Find Italian fuel stations and prices from MIMIT open data. Filter by comune, "
+    "provincia, brand, fuel, near (\"lat,lon\") + radius_km, self_only/served_only, "
+    "min_price, max_age_days, max_deviation_pct, drop_outliers. Set cheapest=True to "
+    "sort by price (ties broken by distance)." + _CAVEATS
 )
 
 _FIND_CHEAPEST_DESC = (
-    "Find the cheapest Italian stations for a given fuel, near a coordinate "
-    '("lat,lon") or in a comune (supports international names). By default '
-    "applies a fuel-aware price floor (skips placeholder values for petrol/diesel, "
-    "no floor for cheap fuels like GPL), ignores prices not updated in the last "
-    "90 days, and drops statistical outliers (>15% below median OR below the "
-    "Tukey lower fence). Override via min_price, max_age_days, drop_outliers. "
-    "Returns a provenance-carrying JSON envelope sorted cheapest-first with "
-    "navigation URLs." + _CAVEATS
+    "Find cheapest Italian stations for a fuel by comune, provincia, brand, or near "
+    "(\"lat,lon\") + radius_km (ties broken by distance). Defaults apply a fuel-aware "
+    "min_price floor, 90-day freshness filter, and drop_outliers=True." + _CAVEATS
 )
 
 
@@ -105,6 +88,7 @@ def get_stats(fuel: str = "") -> dict[str, Any]:
 @mcp.tool(description=_FIND_STATIONS_DESC, annotations=_READ_ONLY, structured_output=True)
 def find_stations(
     fuel: str = "",
+    exact_fuel: bool = False,
     comune: str = "",
     provincia: str = "",
     brand: str = "",
@@ -133,6 +117,7 @@ def find_stations(
         near=near_coords,
         radius_km=radius_km,
         fuel=fuel,
+        exact_fuel=exact_fuel,
         self_only=self_only,
         served_only=served_only,
         cheapest=cheapest,
@@ -146,6 +131,7 @@ def find_stations(
         k: v
         for k, v in {
             "fuel": fuel,
+            "exact_fuel": exact_fuel or None,
             "comune": comune_norm or None,
             "provincia": provincia,
             "brand": brand,
@@ -169,9 +155,13 @@ def find_stations(
 def find_cheapest(
     fuel: str,
     comune: str = "",
+    provincia: str = "",
+    brand: str = "",
     near: str = "",
     radius_km: float = 10.0,
     self_only: bool = False,
+    served_only: bool = False,
+    exact_fuel: bool = False,
     min_price: float = -1.0,
     max_age_days: int = -1,
     max_deviation_pct: float = 0.0,
@@ -191,10 +181,14 @@ def find_cheapest(
     stations = core.query_stations(
         ds,
         comune=comune_norm,
+        provincia=provincia,
+        brand=brand,
         near=near_coords,
         radius_km=radius_km,
         fuel=fuel,
+        exact_fuel=exact_fuel,
         self_only=self_only,
+        served_only=served_only,
         cheapest=True,
         min_price=min_price,
         max_age_days=max_age_days,
@@ -209,31 +203,31 @@ def find_cheapest(
         "fresh_within_days": max_age_days,
         "drop_outliers": drop_outliers,
     }
+    if exact_fuel:
+        query["exact_fuel"] = True
     if comune_norm:
         query["comune"] = comune_norm
+    if provincia:
+        query["provincia"] = provincia
+    if brand:
+        query["brand"] = brand
     if near.strip():
         query["near"] = near
         query["radius_km"] = radius_km
     if self_only:
         query["self"] = True
+    if served_only:
+        query["served"] = True
     return core.response_envelope(ds, stations, query)
 
 
 _FIND_CHARGERS_DESC = (
-    "Find EV charging stations near a coordinate or Italian comune, from "
-    "OpenStreetMap. Pass either `near` (\"lat,lon\") or `comune` (Italian "
-    "municipality name) or `comune_id` (six-digit ISTAT ID from find_places). "
-    "For duplicate names, specify provincia. Municipality IDs resolve to mapped "
-    "OpenStreetMap administrative centers; location records the center and warnings. "
-    "Surface location warnings, fetch errors, coverage, and cache freshness. Filter by "
-    "operator substring, plug type (e.g. 'ccs', 'chademo', 'type2'), minimum "
-    "max-power kW, free-only, and public-access-only. Returns a JSON envelope "
-    "with operator, plug types, max kW, fee, access, distance, and (when the "
-    "operator is recognized) a `tariff_info_url` pointing to the operator's "
-    "official tariff page. **Per-station €/kWh tariffs are never returned by this "
-    "tool**: it parses OpenStreetMap's `fee` yes/no flag and no price field. When a "
-    "user asks about price, surface the `tariff_info_url` for the relevant "
-    "operator(s) rather than guessing a price."
+    "Find EV charging stations from OpenStreetMap near `near` (\"lat,lon\"), `comune`, "
+    "or 6-digit ISTAT `comune_id` (discover with find_places; pass `provincia` for "
+    "duplicate names). Filters: operator, socket, min_power_kw (applied to the matching "
+    "socket when socket is set), free_only, public_only. Parses OSM's `fee` yes/no flag "
+    "and never returns €/kWh prices; surface `tariff_info_url`, location warnings, "
+    "errors, coverage, and freshness."
 )
 
 

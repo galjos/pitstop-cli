@@ -4,6 +4,33 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project aims
 to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2026-11-29
+
+### Added
+
+- `--exact-fuel` / `exact_fuel` flag to match fuel names exactly instead of substring
+  (excludes blends like `Gasolio Premium` when comparing `Gasolio`).
+- `pitstop doctor` command (`--no-network`, `--json`, `--timeout`) to inspect cache
+  health and upstream reachability.
+- CLI aliases matching MCP parameter names (`--radius-km`, `--max-age-days`,
+  `--min-power-kw`, `--free-only`, `--public-only`).
+- `provincia`, `brand`, `served_only`, and `exact_fuel` parameters on MCP
+  `find_cheapest`.
+- Overpass mirror fallback (`overpass.kumi.systems`) and `PITSTOP_OVERPASS_URL`
+  override.
+- Weekly non-blocking CPO tariff URL 404/410 check in the upstream smoke workflow.
+
+### Fixed
+
+- `--cheapest --near` now breaks equal-price ties by `distance_km` (then municipality
+  and name) instead of keeping arbitrary insertion order.
+- Combined `--socket` + `--min-power` / `--fast` now checks power on the matching
+  socket instead of the station maximum.
+- Charger parser skips `socket:<type>=0` / `no` tags and reads standalone
+  `socket:<type>:output` tags; removed unused `_DC_FAST_TYPES`.
+- Versioned `User-Agent` across MIMIT and comune-reference downloads.
+- Tightened `SKILL.md`, `README.md`, and MCP tool descriptions.
+
 ## [1.3.0] - 2026-09-22
 
 ### Added

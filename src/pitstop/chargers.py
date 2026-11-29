@@ -31,9 +31,6 @@ _SOCKET_TYPES = {
     "tesla_standard": "Tesla",
 }
 
-_DC_FAST_TYPES = {"type2_combo", "type1_combo", "chademo",
-                  "tesla_supercharger", "tesla_supercharger_ccs"}
-
 
 @dataclass
 class Socket:
@@ -150,16 +147,32 @@ def parse_element(el: dict) -> EvStation | None:
         return None
 
     sockets: list[Socket] = []
-    for k, v in tags.items():
-        # match keys like socket:type2 (count) — ignore the :output / :voltage variants
-        if not k.startswith("socket:") or k.count(":") != 1:
+    seen_subkeys: list[str] = []
+    for k in tags:
+        if not k.startswith("socket:"):
             continue
-        subkey = k.split(":", 1)[1]
-        try:
-            count = int(str(v).strip())
-        except (TypeError, ValueError):
+        parts = k.split(":")
+        if len(parts) == 2 or (len(parts) == 3 and parts[2] in ("output", "max_power")):
+            subkey = parts[1]
+            if subkey and subkey not in seen_subkeys:
+                seen_subkeys.append(subkey)
+
+    for subkey in seen_subkeys:
+        base_key = f"socket:{subkey}"
+        raw_count = tags.get(base_key)
+        if raw_count is not None:
+            raw_s = str(raw_count).strip().lower()
+            if raw_s in ("no", "false"):
+                continue
+            try:
+                count = int(raw_s)
+            except (TypeError, ValueError):
+                count = 1
+            if count <= 0:
+                continue
+        else:
             count = 1
-        power = _parse_kw(tags.get(f"{k}:output") or tags.get(f"{k}:max_power"))
+        power = _parse_kw(tags.get(f"{base_key}:output") or tags.get(f"{base_key}:max_power"))
         sockets.append(Socket(
             type=_SOCKET_TYPES.get(subkey, subkey.replace("_", " ").title()),
             count=count,
@@ -232,11 +245,19 @@ def find_chargers(
             continue
         if op_lc and op_lc not in st.operator.lower():
             continue
-        if sock_lc and not any(sock_lc in (s.type.lower() + " " + s.osm_key.lower())
-                                for s in st.sockets):
+        matching_sockets = (
+            [s for s in st.sockets if sock_lc in (s.type.lower() + " " + s.osm_key.lower())]
+            if sock_lc else st.sockets
+        )
+        if sock_lc and not matching_sockets:
             continue
-        if min_power_kw > 0 and (st.max_power_kw is None or st.max_power_kw < min_power_kw):
-            continue
+        if min_power_kw > 0:
+            if sock_lc:
+                if not any(s.max_power_kw is not None and s.max_power_kw >= min_power_kw
+                           for s in matching_sockets):
+                    continue
+            elif st.max_power_kw is None or st.max_power_kw < min_power_kw:
+                continue
         # Unknown fee/access must not pass affirmative filters: --free means
         # fee=no, not "fee is not yes"; --public means an explicit public tag.
         if free_only and st.fee is not False:

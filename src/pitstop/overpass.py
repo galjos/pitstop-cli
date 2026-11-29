@@ -20,11 +20,19 @@ from .validation import validate_download
 from .version import __version__
 
 OVERPASS_URL = "https://overpass-api.de/api/interpreter"
+OVERPASS_FALLBACK_URL = "https://overpass.kumi.systems/api/interpreter"
 SOURCE_NAME = "OpenStreetMap (via Overpass API)"
 SOURCE_URL = "https://www.openstreetmap.org/copyright"
 
 DEFAULT_MAX_AGE = 7 * 24 * 60 * 60  # 7 days — charger metadata moves slowly
 DEFAULT_TIMEOUT = 60
+
+
+def _endpoints() -> list[str]:
+    custom = os.environ.get("PITSTOP_OVERPASS_URL", "").strip()
+    if custom:
+        return [custom]
+    return [OVERPASS_URL, OVERPASS_FALLBACK_URL]
 
 
 def _cache_dir() -> Path:
@@ -72,44 +80,49 @@ def fetch_elements(
             describe("hit")
             return cached, None
 
-    req = urllib.request.Request(
-        OVERPASS_URL,
-        data=query.encode("utf-8"),
-        headers={"User-Agent": f"pitstop/{__version__} (https://github.com/galjos/pitstop-cli)"},
-        method="POST",
-    )
-    error = None
-    try:
-        data = fetch_bytes(req, timeout)
-    except (urllib.error.URLError, OSError) as e:
-        error = str(e)
-        print(f"pitstop: Overpass fetch failed ({error}); "
-              f"{'using stale cache' if cache_valid else 'no data available'}",
-              file=sys.stderr)
-        describe("stale_fallback" if cache_valid else "unavailable", cache_valid)
-        return cached, error
+    headers = {"User-Agent": f"pitstop/{__version__} (https://github.com/galjos/pitstop-cli)"}
+    body = query.encode("utf-8")
+    endpoints = _endpoints()
+    last_error: str | None = None
+    best_partial: list[dict] = []
+    for idx, url in enumerate(endpoints):
+        req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+        attempts = 3 if idx == 0 else 1
+        try:
+            data = fetch_bytes(req, timeout, attempts=attempts)
+        except (urllib.error.URLError, OSError) as e:
+            last_error = str(e)
+            if isinstance(e, urllib.error.HTTPError) and 400 <= e.code < 500 and e.code != 429:
+                break
+            continue
 
-    # Overpass reports runtime failures as HTTP 200 with a `remark` in an otherwise
-    # well-formed body, sometimes with a partial element set. Caching one would
-    # replace a good cache and then serve "0 chargers, no error" for max_age.
-    error = _unusable_reason(data)
-    if error is not None:
-        # Nothing cached: whatever the failed body carried beats zero chargers.
-        elements = cached if cache_valid else _elements_of(data)
-        if cache_valid:
-            fallback = "using stale cache"
-        elif elements:
-            fallback = f"returning {len(elements)} partial element(s), not cached"
-        else:
-            fallback = "no data available"
-        print(f"pitstop: Overpass returned no usable data ({error}); {fallback}",
-              file=sys.stderr)
-        describe("stale_fallback" if cache_valid else "partial" if elements else "unavailable", cache_valid)
-        return elements, error
+        # Overpass reports runtime failures as HTTP 200 with a `remark`.
+        err = _unusable_reason(data)
+        if err is None:
+            write_atomic(path, data)
+            describe("miss")
+            return _read(path), None
 
-    write_atomic(path, data)
-    describe("miss")
-    return _read(path), None
+        last_error = err
+        partial = _elements_of(data)
+        if len(partial) > len(best_partial):
+            best_partial = partial
+
+    if cache_valid:
+        print(f"pitstop: Overpass fetch failed ({last_error}); using stale cache",
+              file=sys.stderr)
+        describe("stale_fallback", True)
+        return cached, last_error
+    if best_partial:
+        print(f"pitstop: Overpass returned no usable data ({last_error}); "
+              f"returning {len(best_partial)} partial element(s), not cached",
+              file=sys.stderr)
+        describe("partial", False)
+        return best_partial, last_error
+    print(f"pitstop: Overpass fetch failed ({last_error}); no data available",
+          file=sys.stderr)
+    describe("unavailable", False)
+    return [], last_error
 
 
 # Overpass also emits benign remarks, so match failure wording, not the key itself.

@@ -22,6 +22,9 @@ from pathlib import Path
 
 from .cache import fetch_bytes, write_atomic
 from .validation import QueryError, parse_near, validate_download
+from .version import __version__
+
+USER_AGENT = f"pitstop/{__version__} (https://github.com/galjos/pitstop-cli)"
 
 COMUNI_URL = (
     "https://raw.githubusercontent.com/opendatasicilia/comuni-italiani/main/dati/main.csv"
@@ -109,7 +112,7 @@ def _cached_path(refresh: bool, max_age: int, timeout: int) -> Path | None:
         if max_age <= 0 or (time.time() - path.stat().st_mtime) < max_age:
             return path
     try:
-        req = urllib.request.Request(COMUNI_URL, headers={"User-Agent": "pitstop"})
+        req = urllib.request.Request(COMUNI_URL, headers={"User-Agent": USER_AGENT})
         data = fetch_bytes(req, timeout)
     except (urllib.error.URLError, OSError) as e:
         # Graceful fallback: if we cannot fetch, return any stale cache or None.

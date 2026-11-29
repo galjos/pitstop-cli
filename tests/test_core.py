@@ -98,6 +98,39 @@ def test_filter_prices_fuel_substring():
     ]
     out = core.filter_prices(prices, fuel="gasolio")
     assert {p.fuel for p in out} == {"Gasolio", "Gasolio Oro Diesel"}
+    exact = core.filter_prices(prices, fuel="gasolio", exact_fuel=True)
+    assert [p.fuel for p in exact] == ["Gasolio"]
+
+
+def test_cheapest_near_tiebreaks_by_distance():
+    far = core.Station("F", "", "", "", "Far", "", "BOLZANO", "BZ", 46.530, 11.354,
+                       [core.Price("Gasolio", 1.899, True, "2026-05-27T08:00:00")])
+    near = core.Station("N", "", "", "", "Near", "", "BOLZANO", "BZ", 46.500, 11.354,
+                        [core.Price("Gasolio", 1.899, True, "2026-05-27T08:00:00")])
+    ds = core.Dataset(stations={"F": far, "N": near}, registry_date="2026-05-28", price_date="2026-05-28")
+    out = core.query_stations(ds, near=(46.498, 11.354), radius_km=10, fuel="Gasolio",
+                              cheapest=True, validate_comune=False, limit=1)
+    assert [s.id for s in out] == ["N"]
+
+
+def test_cli_doctor_offline_and_mcp_flag_aliases(tmp_path, monkeypatch, capsys):
+    import json
+    from pitstop import cli
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    assert cli.main(["doctor", "--no-network", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is True
+    assert payload["network_checked"] is False
+
+    parser = cli._build_parser()
+    st_args = parser.parse_args(["stations", "--near", "46.5,11.35", "--radius-km", "5",
+                                 "--max-age-days", "7", "--exact-fuel"])
+    assert st_args.radius == 5.0 and st_args.fresh_days == 7 and st_args.exact_fuel is True
+    ch_args = parser.parse_args(["chargers", "--near", "46.5,11.35", "--radius-km", "5",
+                                 "--min-power-kw", "50", "--free-only", "--public-only"])
+    assert ch_args.radius == 5.0 and ch_args.min_power_kw == 50.0
+    assert ch_args.free is True and ch_args.public is True
 
 
 def test_filter_prices_self_and_served():

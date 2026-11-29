@@ -71,14 +71,17 @@ def _build_parser() -> argparse.ArgumentParser:
     stations.add_argument("--provincia", default="", help="2-letter province code, e.g. BZ, RM")
     stations.add_argument("--brand", default="", help="brand/bandiera substring (case-insensitive)")
     stations.add_argument("--near", default="", help='proximity to "lat,lon"')
-    stations.add_argument("--radius", type=float, default=10.0, help="radius in km for --near")
-    stations.add_argument("--fuel", default="", help="keep only this fuel (substring, case-insensitive)")
+    stations.add_argument("--radius", "--radius-km", dest="radius", type=float, default=10.0,
+                          help="radius in km for --near")
+    stations.add_argument("--fuel", default="", help="keep only this fuel (comma-separated, substring unless --exact-fuel)")
+    stations.add_argument("--exact-fuel", dest="exact_fuel", action="store_true",
+                          help="match --fuel names exactly (case-insensitive) instead of substring")
     stations.add_argument("--self", dest="self_only", action="store_true", help="only self-service prices")
     stations.add_argument("--served", dest="served_only", action="store_true", help="only served prices")
     stations.add_argument("--cheapest", action="store_true", help="sort by ascending price (needs --fuel)")
     stations.add_argument("--min-price", dest="min_price", type=float, default=0.0,
                           help="drop prices below this floor (e.g. 1.2 to skip placeholder values); 0 = off")
-    stations.add_argument("--fresh-within-days", dest="fresh_days", type=int, default=0,
+    stations.add_argument("--fresh-within-days", "--max-age-days", dest="fresh_days", type=int, default=0,
                           help="keep prices with a known update date within the last N days; 0 = off")
     stations.add_argument("--max-deviation-pct", dest="max_dev_pct", type=float, default=0.0,
                           help="drop prices more than N%% below their (fuel, provincia) median; 0 = off")
@@ -103,17 +106,18 @@ def _build_parser() -> argparse.ArgumentParser:
     chargers.add_argument("--comune", default="", help="center the search on this Italian comune")
     chargers.add_argument("--provincia", default="", help="province code to disambiguate a comune, e.g. TN")
     chargers.add_argument("--comune-id", default="", help="six-digit ISTAT municipality code; discover with places")
-    chargers.add_argument("--radius", type=float, default=10.0, help="radius in km (default 10)")
+    chargers.add_argument("--radius", "--radius-km", dest="radius", type=float, default=10.0,
+                          help="radius in km (default 10)")
     chargers.add_argument("--operator", default="", help="operator substring (case-insensitive)")
     chargers.add_argument("--socket", default="", help="plug-type substring, e.g. ccs, chademo, type2")
-    chargers.add_argument("--min-power", dest="min_power_kw", type=float, default=0.0,
-                          help="minimum max-power kW")
+    chargers.add_argument("--min-power", "--min-power-kw", dest="min_power_kw", type=float, default=0.0,
+                          help="minimum power in kW (applied to matching socket when --socket is set)")
     chargers.add_argument("--fast", action="store_true", help="shortcut for --min-power 50")
     chargers.add_argument("--ultra-fast", dest="ultra_fast", action="store_true",
                           help="shortcut for --min-power 150")
-    chargers.add_argument("--free", action="store_true",
+    chargers.add_argument("--free", "--free-only", dest="free", action="store_true",
                           help="only chargers explicitly free (fee=no); unknown fee is excluded")
-    chargers.add_argument("--public", action="store_true",
+    chargers.add_argument("--public", "--public-only", dest="public", action="store_true",
                           help="only chargers with explicit public/yes/permissive access; unknown access is excluded")
     chargers.add_argument("--limit", type=int, default=20, help="max stations; 0 = no limit")
     charger_format = chargers.add_mutually_exclusive_group()
@@ -133,6 +137,13 @@ def _build_parser() -> argparse.ArgumentParser:
     places.add_argument("--refresh", action="store_true")
     places.add_argument("--timeout", type=int, default=60)
     places.set_defaults(func=_cmd_places)
+
+    doctor = sub.add_parser("doctor", help="check local cache health and optional upstream reachability")
+    doctor.add_argument("--no-network", dest="network", action="store_false", default=True,
+                        help="skip live upstream checks")
+    doctor.add_argument("--timeout", type=int, default=15, help="per-check timeout in seconds")
+    doctor.add_argument("--json", dest="as_json", action="store_true", help="emit JSON")
+    doctor.set_defaults(func=_cmd_doctor)
 
     version = sub.add_parser("version", help="print version metadata")
     version.set_defaults(func=lambda _a: (print(f"pitstop {__version__}") or 0))
@@ -189,6 +200,7 @@ def _cmd_stations(args) -> int:
         near=(near_lat, near_lon) if use_near else None,
         radius_km=args.radius,
         fuel=args.fuel,
+        exact_fuel=args.exact_fuel,
         self_only=args.self_only,
         served_only=args.served_only,
         cheapest=args.cheapest,
@@ -210,6 +222,8 @@ def _cmd_stations(args) -> int:
         query["radius_km"] = args.radius
     if args.self_only:
         query["self"] = True
+    if args.exact_fuel:
+        query["exact_fuel"] = True
     if args.served_only:
         query["served"] = True
     if args.cheapest:
@@ -233,17 +247,75 @@ def _cmd_stations(args) -> int:
 def _cmd_stats(args) -> int:
     ds = _load(args)
     stats = core.fuel_stats(ds, fuel=args.fuel)
-    
+
     if args.as_json:
         _dump({
             "source": core.SOURCE_NAME,
             "price_extraction_date": ds.price_date,
             "generated_at": core.now_iso(),
-            "stats": stats
+            "stats": stats,
         })
         return 0
-        
+
     return _print_stats_table(stats)
+
+
+def _cmd_doctor(args) -> int:
+    import urllib.request
+    from . import overpass
+    from .cache import file_metadata
+
+    validation.validate_download(args.timeout)
+    cdir = core.cache_dir()
+    checks: list[dict] = []
+
+    cache_files = {}
+    for name in ("anagrafica_impianti_attivi.csv", "prezzo_alle_8.csv", "comuni_main.csv"):
+        path = cdir / name
+        if path.exists():
+            cache_files[name] = file_metadata(path)
+    checks.append({
+        "name": "cache",
+        "ok": True,
+        "detail": f"{cdir} ({len(cache_files)}/3 datasets cached)",
+    })
+
+    if args.network:
+        overpass_ep = overpass._endpoints()[0]
+        overpass_status = (
+            overpass_ep[:-len("/api/interpreter")] + "/api/status"
+            if overpass_ep.endswith("/api/interpreter") else overpass_ep
+        )
+        probes = [
+            ("mimit_prices", core.PREZZO_URL, "HEAD"),
+            ("overpass", overpass_status, "GET"),
+        ]
+        for name, url, method in probes:
+            req = urllib.request.Request(url, headers={"User-Agent": core.USER_AGENT}, method=method)
+            try:
+                with urllib.request.urlopen(req, timeout=args.timeout) as resp:
+                    status = getattr(resp, "status", 200)
+                checks.append({"name": name, "ok": True, "detail": f"HTTP {status}", "url": url})
+            except (urllib.error.URLError, OSError) as e:
+                checks.append({"name": name, "ok": False, "detail": str(e), "url": url})
+
+    ok = all(c["ok"] for c in checks)
+    payload = {
+        "version": __version__,
+        "ok": ok,
+        "network_checked": args.network,
+        "cache_dir": str(cdir),
+        "cached_files": cache_files,
+        "checks": checks,
+    }
+    if args.as_json:
+        _dump(payload)
+    else:
+        print(f"pitstop {__version__}")
+        for c in checks:
+            mark = "OK" if c["ok"] else "FAIL"
+            print(f"[{mark}] {c['name']}: {c['detail']}")
+    return 0 if ok else 1
 
 
 def _print_stats_table(stats: dict) -> int:

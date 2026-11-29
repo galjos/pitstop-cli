@@ -19,9 +19,11 @@ from pathlib import Path
 from .validation import validate_search, validate_download, validate_nonnegative
 from .cache import fetch_bytes, fetch_metadata, write_atomic
 from .results import SearchResults, coverage_of
+from .version import __version__
 
 ANAGRAFICA_URL = "https://www.mimit.gov.it/images/exportCSV/anagrafica_impianti_attivi.csv"
 PREZZO_URL = "https://www.mimit.gov.it/images/exportCSV/prezzo_alle_8.csv"
+USER_AGENT = f"pitstop/{__version__} (https://github.com/galjos/pitstop-cli)"
 
 SOURCE_NAME = "MIMIT Osservaprezzi Carburanti (open data)"
 SOURCE_URL = (
@@ -160,7 +162,7 @@ def _cached_file(
         if max_age <= 0 or age < max_age:
             return path
 
-    req = urllib.request.Request(url, headers={"User-Agent": "pitstop"})
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     data = fetch_bytes(req, timeout)
 
     # MIMIT serves its maintenance page with HTTP 200, so a successful request is
@@ -288,13 +290,15 @@ def filter_prices(
     min_price: float = 0.0,
     max_age_days: int = 0,
     today: date | None = None,
+    exact_fuel: bool = False,
 ) -> list[Price]:
     fuels = [f.strip().lower() for f in fuel.split(",") if f.strip()]
     if max_age_days > 0 and today is None:
         today = date.today()
     out = []
     for p in prices:
-        if fuels and not any(f in p.fuel.lower() for f in fuels):
+        p_fuel = p.fuel.strip().lower()
+        if fuels and not any((p_fuel == f if exact_fuel else f in p_fuel) for f in fuels):
             continue
         if self_only and not p.self_service:
             continue
@@ -351,6 +355,7 @@ def query_stations(
     near: tuple[float, float] | None = None,
     radius_km: float = 10.0,
     fuel: str = "",
+    exact_fuel: bool = False,
     self_only: bool = False,
     served_only: bool = False,
     cheapest: bool = False,
@@ -387,7 +392,8 @@ def query_stations(
         st = replace(st, distance_km=None, coordinate_suspect=False)
 
         prices = filter_prices(
-            st.prices, fuel, self_only, served_only, min_price, max_age_days, today
+            st.prices, fuel, self_only, served_only, min_price, max_age_days, today,
+            exact_fuel=exact_fuel,
         )
         # Annotate each surviving price with its (fuel, provincia) market context,
         # then optionally drop prices that fall too far below the local market.
@@ -451,9 +457,15 @@ def query_stations(
         out.append(st)
 
     if cheapest:
-        out.sort(key=lambda s: (min_price_of(s.prices) is None, min_price_of(s.prices) or 0.0))
+        out.sort(key=lambda s: (
+            min_price_of(s.prices) is None,
+            min_price_of(s.prices) or 0.0,
+            s.distance_km if s.distance_km is not None else math.inf,
+            s.comune,
+            s.name,
+        ))
     elif near is not None:
-        out.sort(key=lambda s: s.distance_km if s.distance_km is not None else float("inf"))
+        out.sort(key=lambda s: (s.distance_km if s.distance_km is not None else math.inf, s.comune, s.name))
     else:
         out.sort(key=lambda s: (s.comune, s.name))
 
